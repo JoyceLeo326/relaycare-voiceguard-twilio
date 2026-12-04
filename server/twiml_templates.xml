@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  RelayCare VoiceGuard — Production TwiML Templates for Twilio ConversationRelay
+  Author: Jiarui Liu (jrleo326@gmail.com)
+  Protocol Reference: Twilio <Connect><ConversationRelay> Bidirectional WebSocket
+-->
+<Templates version="1.0" product="RelayCare-VoiceGuard">
+  <Template id="primary_clinical_triage" description="Default sub-400ms English clinical triage with barge-in and DTMF">
+    <Response>
+      <Connect action="https://YOUR_PUBLIC_TUNNEL_HOST/twilio/handoff-action">
+        <ConversationRelay
+          url="wss://YOUR_PUBLIC_TUNNEL_HOST/ws/conversation-relay"
+          welcomeGreeting="Hello, you have reached RelayCare VoiceGuard clinical triage. You may interrupt me at any time. Briefly describe your symptoms or press 1 for a nurse."
+          welcomeGreetingInterruptible="any"
+          interruptible="any"
+          interruptSensitivity="high"
+          preemptible="true"
+          dtmfDetection="true"
+          ttsProvider="ElevenLabs"
+          voice="UgBBYS2sOqTuMpoF3BR0"
+          transcriptionProvider="Deepgram"
+          speechModel="nova-3-general"
+          language="en-US"
+          reportInputDuringAgentSpeech="any"
+          debug="speaker-events tokens-played">
+          <Parameter name="clinicId" value="relaycare-urgent-01" />
+          <Parameter name="hipaaRedaction" value="strict" />
+          <Parameter name="latencyBudgetMs" value="400" />
+        </ConversationRelay>
+      </Connect>
+    </Response>
+  </Template>
+
+  <Template id="bilingual_triage" description="Bilingual EN/ZH ConversationRelay session with dynamic language switching">
+    <Response>
+      <Connect action="https://YOUR_PUBLIC_TUNNEL_HOST/twilio/handoff-action">
+        <ConversationRelay
+          url="wss://YOUR_PUBLIC_TUNNEL_HOST/ws/conversation-relay"
+          welcomeGreeting="Welcome to RelayCare Triage. Speak in English or press 8 for Mandarin Chinese."
+          interruptible="any"
+          dtmfDetection="true"
+          ttsProvider="Google"
+          transcriptionProvider="Deepgram"
+          language="en-US">
+          <Language code="en-US" ttsProvider="Google" voice="en-US-Journey-F" transcriptionProvider="Deepgram" />
+          <Language code="zh-CN" ttsProvider="Google" voice="cmn-CN-Wavenet-A" transcriptionProvider="Deepgram" />
+          <Parameter name="clinicId" value="relaycare-bilingual-02" />
+        </ConversationRelay>
+      </Connect>
+    </Response>
+  </Template>
+
+  <Template id="warm_nurse_handoff_action" description="TwiML returned to Twilio Connect action URL after ConversationRelay end frame">
+    <Response>
+      <Say voice="Polly.Joanna-Neural">Connecting you directly to our on-call triage nurse with your redacted clinical summary. Please stay on the line.</Say>
+      <Dial timeout="25" callerId="+10000000000">
+        <Number>+10000000001</Number>
+      </Dial>
+    </Response>
+  </Template>
+</Templates>

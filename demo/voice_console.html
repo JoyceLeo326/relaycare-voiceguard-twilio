@@ -1,0 +1,845 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>RelayCare VoiceGuard — Twilio ConversationRelay Live Triage &amp; Barge-In Console</title>
+<style>
+  :root {
+    --bg: #070d1a;
+    --panel: #0f172a;
+    --panel-2: #162238;
+    --border: #233554;
+    --text: #e6eefb;
+    --muted: #8ea4c8;
+    --accent: #38bdf8;
+    --twilio: #f22f46;
+    --emerald: #10b981;
+    --amber: #f59e0b;
+    --purple: #a78bfa;
+    --mono: "Consolas", "Cascadia Code", "Courier New", monospace;
+    --sans: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--sans);
+    background: radial-gradient(circle at top right, #12213f 0%, var(--bg) 58%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 18px 22px 26px;
+  }
+  header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 14px 20px;
+    background: rgba(15, 23, 42, 0.92);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    margin-bottom: 16px;
+  }
+  .brand { display: flex; align-items: center; gap: 14px; }
+  .logo-badge {
+    width: 42px; height: 42px; border-radius: 11px;
+    background: linear-gradient(135deg, var(--twilio), #fb7185);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 800; font-size: 18px; color: #fff;
+    box-shadow: 0 0 18px rgba(242, 47, 70, 0.35);
+  }
+  .brand h1 { font-size: 18px; font-weight: 700; letter-spacing: 0.2px; }
+  .brand p { font-size: 12px; color: var(--muted); margin-top: 2px; }
+  .status-strip { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .pill {
+    font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px;
+    border: 1px solid var(--border); background: var(--panel-2); color: var(--text);
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.active { background: var(--emerald); box-shadow: 0 0 8px var(--emerald); }
+  .dot.escalated { background: var(--twilio); box-shadow: 0 0 8px var(--twilio); }
+  .dot.speaking { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+  .toolbar {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-bottom: 16px;
+  }
+  button {
+    font-family: var(--sans);
+    font-size: 12px; font-weight: 600;
+    padding: 7px 10px; border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--panel-2); color: var(--text);
+    cursor: pointer; transition: all 0.14s ease;
+  }
+  button:hover { border-color: var(--accent); transform: translateY(-1px); }
+  button.primary { background: linear-gradient(135deg, #0284c7, #0ea5e9); border-color: #38bdf8; color: #fff; }
+  button.danger { background: linear-gradient(135deg, #be123c, var(--twilio)); border-color: #fb7185; color: #fff; }
+  button.warn { background: linear-gradient(135deg, #b45309, var(--amber)); border-color: #fcd34d; color: #0b1120; }
+  button.success { background: linear-gradient(135deg, #047857, var(--emerald)); border-color: #34d399; color: #fff; }
+  button.active-toggle { border-color: var(--emerald); background: rgba(16, 185, 129, 0.16); color: #6ee7b7; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: 1.15fr 1.1fr 0.95fr;
+    gap: 16px;
+  }
+  @media (max-width: 1180px) { .grid { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    display: flex; flex-direction: column;
+    overflow: hidden;
+  }
+  .card-head {
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(22, 34, 56, 0.72);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .card-head h2 { font-size: 13.5px; font-weight: 700; letter-spacing: 0.3px; color: #f1f5f9; }
+  .card-head span { font-size: 11.5px; color: var(--muted); }
+  .card-body { padding: 14px 16px; flex: 1; display: flex; flex-direction: column; gap: 12px; }
+
+  .transcript {
+    height: 365px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px;
+    padding: 4px 6px 6px 2px;
+  }
+  .msg {
+    padding: 10px 13px; border-radius: 11px; font-size: 13px; line-height: 1.5;
+    border: 1px solid transparent;
+  }
+  .msg.user { background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.32); align-self: flex-end; max-width: 92%; }
+  .msg.agent { background: rgba(16, 185, 129, 0.1); border-color: rgba(16, 185, 129, 0.3); align-self: flex-start; max-width: 94%; }
+  .msg.system { background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.35); color: #fde68a; font-size: 12px; }
+  .msg-meta { font-size: 11px; color: var(--muted); margin-bottom: 4px; display: flex; gap: 8px; align-items: center; }
+  .badge {
+    font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 5px;
+    text-transform: uppercase; letter-spacing: 0.3px;
+  }
+  .badge.pii { background: rgba(167, 139, 250, 0.22); color: #ddd6fe; border: 1px solid rgba(167, 139, 250, 0.45); }
+  .badge.barge { background: rgba(245, 158, 11, 0.25); color: #fde68a; border: 1px solid rgba(245, 158, 11, 0.5); }
+  .badge.esi1 { background: rgba(242, 47, 70, 0.25); color: #fda4af; border: 1px solid rgba(242, 47, 70, 0.55); }
+  .badge.ok { background: rgba(16, 185, 129, 0.22); color: #6ee7b7; border: 1px solid rgba(16, 185, 129, 0.45); }
+
+  .input-row { display: flex; gap: 8px; }
+  input[type="text"] {
+    flex: 1; background: var(--bg); color: var(--text);
+    border: 1px solid var(--border); border-radius: 9px;
+    padding: 9px 12px; font-size: 13px;
+  }
+  input[type="text"]:focus { outline: none; border-color: var(--accent); }
+
+  .dtmf-pad {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px;
+  }
+  .dtmf-btn { padding: 7px 0; font-family: var(--mono); font-size: 12px; text-align: center; }
+
+  .frame-log {
+    height: 335px; overflow-y: auto;
+    background: #050914; border: 1px solid #1a2942; border-radius: 10px;
+    padding: 10px; font-family: var(--mono); font-size: 11.5px; line-height: 1.45;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .frame-item {
+    padding: 6px 8px; border-radius: 7px; border-left: 3px solid var(--accent);
+    background: rgba(15, 23, 42, 0.85); word-break: break-word;
+  }
+  .frame-item.in { border-left-color: #38bdf8; }
+  .frame-item.out { border-left-color: #10b981; }
+  .frame-item.interrupt { border-left-color: #f59e0b; background: rgba(245, 158, 11, 0.08); }
+  .frame-item.end { border-left-color: #f22f46; background: rgba(242, 47, 70, 0.1); }
+
+  .kpi-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 9px; }
+  .kpi {
+    background: var(--panel-2); border: 1px solid var(--border);
+    border-radius: 10px; padding: 10px 12px;
+  }
+  .kpi .label { font-size: 11px; color: var(--muted); }
+  .kpi .val { font-size: 20px; font-weight: 800; margin-top: 3px; font-family: var(--mono); }
+  .kpi .val.green { color: var(--emerald); }
+  .kpi .val.red { color: var(--twilio); }
+  .kpi .val.amber { color: var(--amber); }
+  .kpi .val.blue { color: var(--accent); }
+
+  .tool-list {
+    max-height: 155px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  }
+  .tool-card {
+    background: #0a1224; border: 1px solid #213455; border-radius: 8px;
+    padding: 8px 10px; font-size: 11.5px;
+  }
+  .tool-card code { font-family: var(--mono); color: #7dd3fc; font-weight: 700; }
+  .hist-box {
+    background: #060b17; border: 1px solid #1e3150; border-radius: 10px;
+    padding: 10px;
+  }
+  canvas { width: 100%; height: 150px; display: block; }
+  .footer-note { margin-top: 14px; font-size: 11.5px; color: var(--muted); text-align: center; }
+</style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="logo-badge">RC</div>
+      <div>
+        <h1>RelayCare VoiceGuard — Twilio ConversationRelay Console</h1>
+        <p>Sub-400ms Barge-In State Machine · Deterministic PII Redaction · Safe Clinical Tool-Calling (Offline + OpenAI Hot-Swap)</p>
+      </div>
+    </div>
+    <div class="status-strip">
+      <span class="pill"><span id="statusDot" class="dot"></span><span id="callStatus">IDLE</span></span>
+      <span class="pill">CallSid: <strong id="callSidLabel" style="font-family:var(--mono)">—</strong></span>
+      <span class="pill">ESI Level: <strong id="esiLabel">—</strong></span>
+      <span class="pill">Budget: <strong style="color:var(--emerald)">&lt;400 ms</strong></span>
+    </div>
+  </header>
+
+  <div class="toolbar">
+    <button id="btnStartCall" class="primary">1. Start Call (setup)</button>
+    <button id="btnScenarioChest" class="danger">Scenario A: Chest Pain ESI-1</button>
+    <button id="btnScenarioBarge" class="warn">Scenario B: Pediatric Fever + Barge-In</button>
+    <button id="btnScenarioPii" class="success">Scenario C: PII Redaction + Callback</button>
+    <button id="btnInterrupt" class="warn">⚡ Trigger Barge-In (interrupt)</button>
+    <button id="btnToggleSpeech">🔊 Web Speech TTS: OFF</button>
+    <button id="btnEndCall">End Call</button>
+    <button id="btnReset">Reset Console</button>
+  </div>
+
+  <div class="grid">
+    <!-- Column 1: Live Conversation + Prompt + DTMF -->
+    <section class="card">
+      <div class="card-head">
+        <h2>Live Clinical Voice Transcript</h2>
+        <span id="speakingIndicator">Agent Silent</span>
+      </div>
+      <div class="card-body">
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+        <div class="input-row">
+          <input id="promptInput" type="text" placeholder="Type caller speech (try: 'My SSN is 123-45-6789, I have crushing chest pain')" />
+          <button id="btnSendPrompt" class="primary">Send Prompt</button>
+        </div>
+        <div>
+          <div style="font-size:11px;color:var(--muted);margin-bottom:6px;">Twilio DTMF Keypad (1=Live Nurse, 2=Callback, 8=EN/ZH, 9=Emergency)</div>
+          <div class="dtmf-pad">
+            <button class="dtmf-btn" data-digit="1">1 Nurse</button>
+            <button class="dtmf-btn" data-digit="2">2 Callbk</button>
+            <button class="dtmf-btn" data-digit="8">8 Lang</button>
+            <button class="dtmf-btn" data-digit="9">9 STAT</button>
+            <button class="dtmf-btn" data-digit="0">0 Oper</button>
+            <button class="dtmf-btn" data-digit="#"># Help</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Column 2: ConversationRelay WebSocket Frame Inspector -->
+    <section class="card">
+      <div class="card-head">
+        <h2>ConversationRelay JSON Frame Trace</h2>
+        <span id="frameCountLabel">0 frames</span>
+      </div>
+      <div class="card-body">
+        <div id="frameLog" class="frame-log"></div>
+        <div class="hist-box">
+          <div style="display:flex;justify-content:space-between;font-size:11.5px;margin-bottom:6px;">
+            <strong style="color:#e2e8f0;">Turn End-to-End Latency Histogram (Target &lt; 400 ms)</strong>
+            <span id="p95Label" style="color:var(--emerald);font-family:var(--mono);">P95: — ms</span>
+          </div>
+          <canvas id="latencyCanvas" width="520" height="150"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Column 3: Telemetry KPIs + Clinical Tool Trace -->
+    <section class="card">
+      <div class="card-head">
+        <h2>VoiceGuard Safety &amp; Tool Telemetry</h2>
+        <span id="langLabel">en-US</span>
+      </div>
+      <div class="card-body">
+        <div class="kpi-grid">
+          <div class="kpi">
+            <div class="label">Turns Processed</div>
+            <div id="kpiTurns" class="val blue">0</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Barge-Ins Handled</div>
+            <div id="kpiBarge" class="val amber">0</div>
+          </div>
+          <div class="kpi">
+            <div class="label">PII Entities Redacted</div>
+            <div id="kpiPii" class="val green">0</div>
+          </div>
+          <div class="kpi">
+            <div class="label">Cancelled TTS Chunks</div>
+            <div id="kpiCancelled" class="val red">0</div>
+          </div>
+        </div>
+        <div>
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;color:#cbd5e1;">Clinical Tool Invocations &amp; Handoff State</div>
+          <div id="toolList" class="tool-list">
+            <div class="tool-card" style="color:var(--muted);">Waiting for call setup or caller symptom prompt...</div>
+          </div>
+        </div>
+        <div class="tool-card" style="background:#071124;border-color:#26406b;">
+          <div style="font-size:11px;color:var(--muted);margin-bottom:4px;">Generated TwiML Handshake Preview</div>
+          <pre id="twimlPreview" style="font-family:var(--mono);font-size:10.5px;color:#93c5fd;white-space:pre-wrap;line-height:1.4;"></pre>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="footer-note">
+    RelayCare VoiceGuard · MIT Open Source · Zero-External-CDN Deterministic Simulator matching <code>server/relay_agent.py</code> · Builder: Jiarui Liu (Kunming University of Science and Technology)
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  const RED_FLAG_RULES = [
+    ["chest pain", "CARDIAC_CHEST_PAIN", "Chest pain or pressure"],
+    ["crushing chest", "CARDIAC_CHEST_PAIN", "Crushing chest discomfort"],
+    ["shortness of breath", "RESPIRATORY_DISTRESS", "Acute dyspnea"],
+    ["cannot breathe", "RESPIRATORY_DISTRESS", "Severe breathing difficulty"],
+    ["can't breathe", "RESPIRATORY_DISTRESS", "Severe breathing difficulty"],
+    ["slurred speech", "NEURO_STROKE_FAST", "Possible stroke symptom (speech)"],
+    ["face drooping", "NEURO_STROKE_FAST", "Possible stroke symptom (facial droop)"],
+    ["severe bleeding", "HEMORRHAGE", "Uncontrolled bleeding"],
+    ["throat closing", "ANAPHYLAXIS", "Airway swelling / anaphylaxis"]
+  ];
+
+  const PII_PATTERNS = [
+    ["SSN", /\b\d{3}[-\s]?\d{2}[-\s]?\d{4}\b/g, "[REDACTED_SSN]"],
+    ["CARD", /\b(?:\d{4}[-\s]?){3}\d{4}\b/g, "[REDACTED_CARD]"],
+    ["EMAIL", /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, "[REDACTED_EMAIL]"],
+    ["PHONE", /(?:\+?\d{1,3}[-.\s]?)?(?:\(\d{3}\)|\b\d{3})[-.\s]?\d{3}[-.\s]?\d{4}\b/g, "[REDACTED_PHONE]"],
+    ["MRN", /\b(?:MRN|PATIENT\s*ID|CHART)[\s:#-]*[A-Z0-9]{5,12}\b/gi, "[REDACTED_MRN]"]
+  ];
+
+  const state = {
+    callSid: "",
+    status: "IDLE",
+    lang: "en-US",
+    turns: 0,
+    bargeIns: 0,
+    cancelledChunks: 0,
+    piiCount: 0,
+    esi: null,
+    speaking: false,
+    activeChunks: [],
+    spokenChunks: [],
+    bargeInPendingAck: false,
+    frames: [],
+    tools: [],
+    latencies: [],
+    speechEnabled: false,
+    streamTimers: []
+  };
+
+  const els = {
+    statusDot: document.getElementById("statusDot"),
+    callStatus: document.getElementById("callStatus"),
+    callSidLabel: document.getElementById("callSidLabel"),
+    esiLabel: document.getElementById("esiLabel"),
+    speakingIndicator: document.getElementById("speakingIndicator"),
+    transcript: document.getElementById("transcript"),
+    promptInput: document.getElementById("promptInput"),
+    frameLog: document.getElementById("frameLog"),
+    frameCountLabel: document.getElementById("frameCountLabel"),
+    toolList: document.getElementById("toolList"),
+    kpiTurns: document.getElementById("kpiTurns"),
+    kpiBarge: document.getElementById("kpiBarge"),
+    kpiPii: document.getElementById("kpiPii"),
+    kpiCancelled: document.getElementById("kpiCancelled"),
+    p95Label: document.getElementById("p95Label"),
+    langLabel: document.getElementById("langLabel"),
+    twimlPreview: document.getElementById("twimlPreview"),
+    canvas: document.getElementById("latencyCanvas"),
+    btnToggleSpeech: document.getElementById("btnToggleSpeech")
+  };
+
+  function clearTimers() {
+    while (state.streamTimers.length > 0) {
+      clearTimeout(state.streamTimers.pop());
+    }
+  }
+
+  function redactPII(text) {
+    let cleaned = text;
+    let hits = 0;
+    const types = [];
+    for (const [label, regex, token] of PII_PATTERNS) {
+      const matches = cleaned.match(regex);
+      if (matches && matches.length > 0) {
+        hits += matches.length;
+        types.push(label);
+        cleaned = cleaned.replace(regex, token);
+      }
+    }
+    return { text: cleaned, hits, types };
+  }
+
+  function splitSentences(text) {
+    return text
+      .trim()
+      .split(/(?<=[.!?])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  function shortHash(seed) {
+    let h = 2166136261;
+    for (let i = 0; i < seed.length; i++) {
+      h ^= seed.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return ((h >>> 0).toString(16).toUpperCase() + "000000").slice(0, 6);
+  }
+
+  function speakIfEnabled(text) {
+    if (!state.speechEnabled) return;
+    try {
+      if (typeof window !== "undefined" && "speechSynthesis" in window && typeof SpeechSynthesisUtterance !== "undefined") {
+        window.speechSynthesis.cancel();
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = state.lang;
+        u.rate = 1.06;
+        window.speechSynthesis.speak(u);
+      }
+    } catch (_err) {
+      // Safe fallback in headless browsers without TTS voices
+    }
+  }
+
+  function logFrame(direction, payload, extraClass) {
+    state.frames.push({ direction, payload, ts: new Date().toISOString() });
+    const div = document.createElement("div");
+    div.className = "frame-item " + (extraClass || (direction === "IN" ? "in" : "out"));
+    const tag = direction === "IN" ? "◀ IN " : "▶ OUT";
+    div.textContent = tag + " " + JSON.stringify(payload);
+    els.frameLog.appendChild(div);
+    els.frameLog.scrollTop = els.frameLog.scrollHeight;
+    els.frameCountLabel.textContent = state.frames.length + " frames";
+  }
+
+  function addMessage(role, content, badges) {
+    const div = document.createElement("div");
+    div.className = "msg " + role;
+    const meta = document.createElement("div");
+    meta.className = "msg-meta";
+    const who = document.createElement("strong");
+    who.textContent = role === "user" ? "Caller" : role === "agent" ? "RelayCare VoiceGuard" : "Protocol Event";
+    meta.appendChild(who);
+    (badges || []).forEach((b) => {
+      const sp = document.createElement("span");
+      sp.className = "badge " + b.cls;
+      sp.textContent = b.text;
+      meta.appendChild(sp);
+    });
+    const body = document.createElement("div");
+    body.textContent = content;
+    div.appendChild(meta);
+    div.appendChild(body);
+    els.transcript.appendChild(div);
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+  }
+
+  function addToolCard(name, summary) {
+    if (state.tools.length === 0) {
+      els.toolList.innerHTML = "";
+    }
+    state.tools.push({ name, summary });
+    const card = document.createElement("div");
+    card.className = "tool-card";
+    const code = document.createElement("code");
+    code.textContent = name + "()";
+    const span = document.createElement("div");
+    span.style.marginTop = "3px";
+    span.style.color = "#cbd5e1";
+    span.textContent = summary;
+    card.appendChild(code);
+    card.appendChild(span);
+    els.toolList.prepend(card);
+  }
+
+  function drawHistogram() {
+    const ctx = els.canvas.getContext("2d");
+    const w = els.canvas.width;
+    const h = els.canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.fillStyle = "#060b17";
+    ctx.fillRect(0, 0, w, h);
+
+    // 400ms SLA budget dashed threshold
+    const maxMs = 450;
+    const y400 = h - 22 - (400 / maxMs) * (h - 36);
+    ctx.strokeStyle = "#f22f46";
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.moveTo(36, y400);
+    ctx.lineTo(w - 10, y400);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = "#fda4af";
+    ctx.font = "10px Consolas, monospace";
+    ctx.fillText("400ms SLA", 40, y400 - 4);
+
+    if (state.latencies.length === 0) {
+      ctx.fillStyle = "#64748b";
+      ctx.font = "12px Segoe UI, sans-serif";
+      ctx.fillText("Run any scenario or send a caller prompt to profile turn latency.", 65, h / 2 + 4);
+      return;
+    }
+
+    const bars = state.latencies.slice(-10);
+    const areaW = w - 52;
+    const slotW = areaW / Math.max(bars.length, 4);
+    const barW = Math.min(34, slotW - 10);
+
+    bars.forEach((sample, idx) => {
+      const x = 42 + idx * slotW;
+      const barH = Math.min(h - 34, (sample.e2e / maxMs) * (h - 36));
+      const y = h - 22 - barH;
+      ctx.fillStyle = sample.e2e <= 400 ? "#10b981" : "#f59e0b";
+      ctx.fillRect(x, y, barW, barH);
+
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = "10px Consolas, monospace";
+      ctx.fillText(Math.round(sample.e2e) + "ms", x - 2, y - 4);
+      ctx.fillStyle = "#94a3b8";
+      ctx.fillText("T" + sample.turn, x + 5, h - 7);
+    });
+
+    const sorted = state.latencies.map((s) => s.e2e).sort((a, b) => a - b);
+    const p95 = sorted[Math.min(sorted.length - 1, Math.ceil(0.95 * sorted.length) - 1)];
+    els.p95Label.textContent = "P95: " + Math.round(p95) + " ms";
+  }
+
+  function updateUI() {
+    els.callStatus.textContent = state.status;
+    els.callSidLabel.textContent = state.callSid || "—";
+    els.esiLabel.textContent = state.esi ? "ESI-" + state.esi : "—";
+    els.langLabel.textContent = state.lang;
+    els.kpiTurns.textContent = String(state.turns);
+    els.kpiBarge.textContent = String(state.bargeIns);
+    els.kpiPii.textContent = String(state.piiCount);
+    els.kpiCancelled.textContent = String(state.cancelledChunks);
+
+    els.statusDot.className = "dot " + (state.status === "ESCALATED" ? "escalated" : state.speaking ? "speaking" : state.status === "ACTIVE" ? "active" : "");
+    els.speakingIndicator.textContent = state.speaking ? "Streaming TTS Chunks..." : "Agent Idle / Listening";
+    drawHistogram();
+  }
+
+  function emitAgentSpeech(replyText, interruptible, handoffPayload) {
+    clearTimers();
+    const chunks = splitSentences(replyText);
+    state.activeChunks = chunks.slice();
+    state.spokenChunks = [];
+    state.speaking = true;
+    updateUI();
+    speakIfEnabled(replyText);
+
+    const badges = [];
+    if (state.esi === 1) badges.push({ cls: "esi1", text: "ESI-1 STAT" });
+    else if (state.esi) badges.push({ cls: "ok", text: "ESI-" + state.esi });
+    addMessage("agent", replyText, badges);
+
+    chunks.forEach((chunk, idx) => {
+      const isLast = idx === chunks.length - 1;
+      const timer = setTimeout(() => {
+        if (!state.speaking) return;
+        state.spokenChunks.push(chunk);
+        logFrame("OUT", {
+          type: "text",
+          token: chunk + (isLast ? "" : " "),
+          last: isLast,
+          interruptible: interruptible
+        });
+        if (isLast) {
+          state.speaking = false;
+          if (handoffPayload) {
+            logFrame("OUT", { type: "end", handoffData: JSON.stringify(handoffPayload) }, "end");
+          }
+          updateUI();
+        }
+      }, idx * 240);
+      state.streamTimers.push(timer);
+    });
+  }
+
+  function startCall() {
+    clearTimers();
+    state.callSid = "CA" + shortHash(String(Date.now()));
+    state.status = "ACTIVE";
+    state.lang = "en-US";
+    const setupFrame = {
+      type: "setup",
+      callSid: state.callSid,
+      streamSid: "MZ" + shortHash(state.callSid),
+      from: "[REDACTED_PHONE]",
+      to: "+18005550100",
+      customParameters: { clinicId: "relaycare-urgent-01", hipaaRedaction: "strict" }
+    };
+    logFrame("IN", setupFrame);
+    addMessage("system", "Twilio ConversationRelay WebSocket connected (" + state.callSid + "). Barge-In & PII Redaction armed.");
+    emitAgentSpeech(
+      "RelayCare VoiceGuard connected. All personal identifiers are redacted automatically. Briefly tell me your symptoms, or press 1 for a live nurse.",
+      true,
+      null
+    );
+    updateUI();
+  }
+
+  function handlePrompt(rawText) {
+    const cleanInput = (rawText || "").trim();
+    if (!cleanInput) return;
+    if (state.status === "IDLE" || state.status === "ENDED") startCall();
+
+    const t0 = performance.now();
+    state.turns += 1;
+    const red = redactPII(cleanInput);
+    state.piiCount += red.hits;
+
+    logFrame("IN", { type: "prompt", voicePrompt: red.text, lang: state.lang, last: true });
+    const uBadges = red.hits > 0 ? [{ cls: "pii", text: "PII REDACTED ×" + red.hits }] : [];
+    addMessage("user", red.text, uBadges);
+
+    const lower = red.text.toLowerCase();
+    const redFlags = [];
+    for (const [kw, code, label] of RED_FLAG_RULES) {
+      if (lower.includes(kw) && !redFlags.some((r) => r.code === code)) {
+        redFlags.push({ code, label });
+      }
+    }
+    const isPed = /child|baby|toddler|son|daughter/.test(lower);
+    const hasFever = /fever|103|104/.test(lower);
+    const wantsCallback = /callback|call back|schedule|book/.test(lower);
+    const wantsNurse = /nurse|transfer|human/.test(lower);
+
+    let esi = 5;
+    if (redFlags.length > 0) esi = 1;
+    else if (isPed && hasFever) esi = 2;
+    else if (hasFever || /vomiting|migraine|post-op|dizzy/.test(lower)) esi = 3;
+    else if (/cough|refill|medication|prescription|callback/.test(lower)) esi = 4;
+    state.esi = esi;
+
+    addToolCard("triage_symptom", "ESI-" + esi + " · " + (redFlags.length ? redFlags.map((r) => r.code).join(", ") : isPed ? "Pediatric urgent screening" : "Standard clinical screening"));
+
+    const prefix = state.bargeInPendingAck ? "Got it, thank you for interrupting. " : "";
+    state.bargeInPendingAck = false;
+
+    let reply = "";
+    let handoff = null;
+    if (esi === 1 || wantsNurse) {
+      const escId = "ESC-" + shortHash(state.callSid + ":1");
+      state.status = "ESCALATED";
+      handoff = {
+        reason: "clinical_escalation",
+        escalationId: escId,
+        esiLevel: esi,
+        redFlagCodes: redFlags.map((r) => r.code),
+        redactedClinicalSummary: red.text.slice(0, 160)
+      };
+      addToolCard("escalate_human_nurse", escId + " -> RN_EMERGENCY_STAT (Warm Handoff Armed)");
+      reply =
+        prefix +
+        "I detected critical red-flag symptoms. I am transferring you immediately to our emergency triage nurse under ticket " +
+        escId +
+        ". If symptoms worsen right now, please call 911.";
+    } else if (wantsCallback) {
+      const bkId = "RC-" + shortHash(state.callSid + ":CB:" + state.turns);
+      const sla = esi <= 2 ? "15 minutes" : esi === 3 ? "30 minutes" : "2 hours";
+      addToolCard("schedule_callback", bkId + " confirmed · SLA " + sla);
+      reply =
+        prefix +
+        "I have scheduled your clinician callback with confirmation code " +
+        bkId +
+        " within " +
+        sla +
+        ". Press 1 anytime if you need a live nurse right away.";
+    } else if (esi === 2) {
+      reply =
+        prefix +
+        "A pediatric fever requires priority evaluation. Say yes to connect to our pediatric triage nurse now, or press 2 for a 15-minute priority callback.";
+    } else {
+      reply =
+        prefix +
+        "I logged your symptoms at triage level " +
+        esi +
+        ". Say schedule callback or press 2 to confirm a clinician callback slot.";
+    }
+
+    const engineMs = Math.max(2.4, performance.now() - t0 + 18 + (red.hits * 1.6));
+    const projectedE2E = 215 + engineMs + ((state.turns * 17) % 38);
+    state.latencies.push({ turn: state.turns, engine: engineMs, e2e: projectedE2E });
+
+    emitAgentSpeech(reply, handoff === null, handoff);
+    updateUI();
+  }
+
+  function triggerBargeIn() {
+    if (state.status === "IDLE") startCall();
+    clearTimers();
+    try {
+      if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    } catch (_err) {}
+
+    const spokenUntil = state.spokenChunks.length > 0
+      ? state.spokenChunks.join(" ")
+      : (state.activeChunks[0] || "RelayCare VoiceGuard connected.");
+    const cancelled = Math.max(1, state.activeChunks.length - state.spokenChunks.length);
+    state.bargeIns += 1;
+    state.cancelledChunks += cancelled;
+    state.speaking = false;
+    state.bargeInPendingAck = true;
+
+    const frame = {
+      type: "interrupt",
+      utteranceUntilInterrupt: spokenUntil,
+      durationUntilInterruptMs: 680 + (state.bargeIns * 95)
+    };
+    logFrame("IN", frame, "interrupt");
+    addMessage(
+      "system",
+      "Barge-In Interrupt detected! Truncated assistant context at \"" + spokenUntil + "\" and cancelled " + cancelled + " queued TTS chunk(s).",
+      [{ cls: "barge", text: "BARGE-IN #" + state.bargeIns }]
+    );
+    updateUI();
+  }
+
+  function handleDTMF(digit) {
+    if (state.status === "IDLE") startCall();
+    state.turns += 1;
+    logFrame("IN", { type: "dtmf", digit: digit });
+    addMessage("user", "[DTMF Keypad: " + digit + "]");
+
+    if (digit === "1" || digit === "9") {
+      const esi = digit === "9" ? 1 : (state.esi || 2);
+      state.esi = esi;
+      state.status = "ESCALATED";
+      const escId = "ESC-" + shortHash(state.callSid + ":DTMF:" + digit);
+      const handoff = { reason: "dtmf_escalation", escalationId: escId, esiLevel: esi, digit: digit };
+      addToolCard("escalate_human_nurse", escId + " triggered via DTMF " + digit);
+      emitAgentSpeech("DTMF " + digit + " received. Connecting you directly to our live triage nurse under ticket " + escId + ".", false, handoff);
+    } else if (digit === "2") {
+      const bkId = "RC-" + shortHash(state.callSid + ":D2:" + state.turns);
+      addToolCard("schedule_callback", bkId + " booked via DTMF 2 (30-min SLA)");
+      emitAgentSpeech("DTMF 2 confirmed. Your clinician callback code is " + bkId + " within 30 minutes.", true, null);
+    } else if (digit === "8") {
+      state.lang = state.lang === "en-US" ? "zh-CN" : "en-US";
+      logFrame("OUT", { type: "language", ttsLanguage: state.lang, transcriptionLanguage: state.lang });
+      emitAgentSpeech("Voice language switched to " + state.lang + ".", true, null);
+    } else {
+      emitAgentSpeech("Key " + digit + " is unassigned. Press 1 for nurse, 2 for callback, or 9 for emergency.", true, null);
+    }
+    state.latencies.push({ turn: state.turns, engine: 14, e2e: 232 });
+    updateUI();
+  }
+
+  function endCall() {
+    clearTimers();
+    state.speaking = false;
+    state.status = "ENDED";
+    logFrame("IN", { type: "end" }, "end");
+    addMessage("system", "Call session closed cleanly. Zero raw PII retained in audit trail.");
+    updateUI();
+  }
+
+  function resetConsole() {
+    clearTimers();
+    Object.assign(state, {
+      callSid: "",
+      status: "IDLE",
+      lang: "en-US",
+      turns: 0,
+      bargeIns: 0,
+      cancelledChunks: 0,
+      piiCount: 0,
+      esi: null,
+      speaking: false,
+      activeChunks: [],
+      spokenChunks: [],
+      bargeInPendingAck: false,
+      frames: [],
+      tools: [],
+      latencies: []
+    });
+    els.transcript.innerHTML = "";
+    els.frameLog.innerHTML = "";
+    els.frameCountLabel.textContent = "0 frames";
+    els.toolList.innerHTML = '<div class="tool-card" style="color:var(--muted);">Waiting for call setup or caller symptom prompt...</div>';
+    els.p95Label.textContent = "P95: — ms";
+    updateUI();
+  }
+
+  // Bind UI controls
+  document.getElementById("btnStartCall").addEventListener("click", startCall);
+  document.getElementById("btnInterrupt").addEventListener("click", triggerBargeIn);
+  document.getElementById("btnEndCall").addEventListener("click", endCall);
+  document.getElementById("btnReset").addEventListener("click", resetConsole);
+
+  document.getElementById("btnSendPrompt").addEventListener("click", function () {
+    handlePrompt(els.promptInput.value);
+    els.promptInput.value = "";
+  });
+  els.promptInput.addEventListener("keydown", function (e) {
+    if (e.key === "Enter") {
+      handlePrompt(els.promptInput.value);
+      els.promptInput.value = "";
+    }
+  });
+
+  document.querySelectorAll(".dtmf-btn").forEach((btn) => {
+    btn.addEventListener("click", function () {
+      handleDTMF(btn.getAttribute("data-digit"));
+    });
+  });
+
+  els.btnToggleSpeech.addEventListener("click", function () {
+    state.speechEnabled = !state.speechEnabled;
+    els.btnToggleSpeech.textContent = state.speechEnabled ? "🔊 Web Speech TTS: ON" : "🔊 Web Speech TTS: OFF";
+    els.btnToggleSpeech.classList.toggle("active-toggle", state.speechEnabled);
+  });
+
+  // Preset 1-click scenarios
+  document.getElementById("btnScenarioChest").addEventListener("click", function () {
+    resetConsole();
+    startCall();
+    handlePrompt("Hi I suddenly have crushing chest pain and shortness of breath!");
+  });
+
+  document.getElementById("btnScenarioBarge").addEventListener("click", function () {
+    resetConsole();
+    startCall();
+    handlePrompt("My toddler has a high fever of 103 since last night.");
+    triggerBargeIn();
+    handlePrompt("Sorry to interrupt, please schedule a priority callback right away.");
+  });
+
+  document.getElementById("btnScenarioPii").addEventListener("click", function () {
+    resetConsole();
+    startCall();
+    handlePrompt("My SSN is 123-45-6789, phone 415-555-0199, email jane@example.com — I need a post-op medication callback.");
+  });
+
+  els.twimlPreview.textContent =
+    '<Response>\n' +
+    '  <Connect action="https://HOST/twilio/handoff">\n' +
+    '    <ConversationRelay url="wss://HOST/ws/conversation-relay"\n' +
+    '      interruptible="any" dtmfDetection="true"\n' +
+    '      ttsProvider="ElevenLabs" transcriptionProvider="Deepgram" />\n' +
+    '  </Connect>\n' +
+    '</Response>';
+
+  updateUI();
+})();
+</script>
+</body>
+</html>

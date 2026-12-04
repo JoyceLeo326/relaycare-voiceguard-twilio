@@ -1,0 +1,4 @@
+# Core RelayCare VoiceGuard engine runs with Python 3.10+ standard library only (zero mandatory dependencies).
+# Optional packages for running the live Twilio ConversationRelay WebSocket + HTTP TwiML server:
+websockets>=12.0
+aiohttp>=3.9.0
