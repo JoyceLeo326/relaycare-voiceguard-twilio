@@ -50,12 +50,20 @@
     </Response>
   </Template>
 
-  <Template id="warm_nurse_handoff_action" description="TwiML returned to Twilio Connect action URL after ConversationRelay end frame">
+  <Template id="warm_nurse_handoff_action" description="Fictional training TwiML returned to Twilio Connect action URL after ConversationRelay end frame (no real clinical hotline)">
     <Response>
-      <Say voice="Polly.Joanna-Neural">Connecting you directly to our on-call triage nurse with your redacted clinical summary. Please stay on the line.</Say>
-      <Dial timeout="25" callerId="+10000000000">
-        <Number>+10000000001</Number>
-      </Dial>
+      <Say voice="Polly.Joanna-Neural">Fictional training simulation complete. In a licensed deployment this step transfers the redacted summary to an on-call nurse queue. Ending demo call.</Say>
+      <Hangup />
+    </Response>
+  </Template>
+
+  <Template id="free_trial_gather_simulation" description="Twilio Free Trial compatible multi-turn speech/DTMF TwiML fallback (no ConversationRelay upgrade required)">
+    <Response>
+      <Gather input="speech dtmf" action="https://YOUR_PUBLIC_TUNNEL_HOST/twilio/gather" method="POST" language="en-US" speechTimeout="auto" finishOnKey="#">
+        <Say>Welcome to the RelayCare VoiceGuard fictional training simulation. This is not real medical advice. Speak a fictional symptom, or press 1 for simulated escalation or 2 for a callback.</Say>
+      </Gather>
+      <Say>No test input received. Ending fictional training call. Goodbye.</Say>
+      <Hangup />
     </Response>
   </Template>
 </Templates>

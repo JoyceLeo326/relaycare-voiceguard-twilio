@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import hashlib
+import hmac
 import json
 import math
 import os
@@ -31,8 +33,13 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 from xml.sax.saxutils import escape as xml_escape, quoteattr as xml_quoteattr
+
+SIMULATION_DISCLAIMER = (
+    "Fictional training simulation only. Not real medical advice, not a live medical hotline, "
+    "and zero real patient data is collected."
+)
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +407,8 @@ class ClinicalToolExecutor:
             "red_flag_codes": [rf["code"] for rf in red_flags],
             "warm_transfer_ready": True,
             "handoff_payload": {
-                "reason": "clinical_escalation",
+                "reason": "fictional_triage_escalation_demo",
+                "fictionalSimulation": True,
                 "escalationId": f"ESC-{ticket_hash}",
                 "esiLevel": esi_level,
                 "redFlagCodes": [rf["code"] for rf in red_flags],
@@ -476,15 +484,110 @@ class OpenAICompatibleAdapter:
 
 
 # ---------------------------------------------------------------------------
-# 6. TwiML Generator (<Connect><ConversationRelay>)
+# 6. Twilio Webhook Signature Validation, Caller Allowlist & Dual TwiML Generators
 # ---------------------------------------------------------------------------
+
+
+def compute_twilio_signature(url: str, params: Mapping[str, str], auth_token: str) -> str:
+    """
+    Compute the official Twilio `X-Twilio-Signature` (HMAC-SHA1 + Base64) over full URL
+    plus lexicographically sorted POST form parameters (`key + value`).
+    """
+    payload = url + "".join(f"{k}{params[k]}" for k in sorted(params.keys()))
+    digest = hmac.new(auth_token.encode("utf-8"), payload.encode("utf-8"), hashlib.sha1).digest()
+    return base64.b64encode(digest).decode("ascii")
+
+
+def validate_twilio_signature(
+    url: str,
+    params: Mapping[str, str],
+    auth_token: str,
+    provided_signature: Optional[str],
+) -> bool:
+    """Constant-time verification of Twilio `X-Twilio-Signature` header."""
+    if not auth_token or not provided_signature:
+        return False
+    expected = compute_twilio_signature(url=url, params=params, auth_token=auth_token)
+    return hmac.compare_digest(expected, provided_signature.strip())
+
+
+def _normalize_phone(number: str) -> str:
+    cleaned = re.sub(r"[^\d+]", "", (number or "").strip())
+    return cleaned
+
+
+def is_caller_allowed(
+    caller_number: str,
+    allowed_callers_csv: str,
+    default_allow_when_empty: bool = False,
+) -> bool:
+    """Controlled test-caller allowlist guard so sandbox demos never accept open public calls."""
+    allowed = {_normalize_phone(item) for item in (allowed_callers_csv or "").split(",") if item.strip()}
+    if not allowed:
+        return default_allow_when_empty
+    return _normalize_phone(caller_number) in allowed
+
+
+def generate_refusal_twiml(
+    reason: str = "This RelayCare VoiceGuard fictional training sandbox only accepts pre-authorized test callers. Goodbye.",
+) -> str:
+    """Return TwiML that politely declines unauthorized callers without collecting data."""
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<Response>\n"
+        f"  <Say>{xml_escape(reason)}</Say>\n"
+        "  <Hangup />\n"
+        "</Response>"
+    )
+
+
+def generate_gather_twiml_response(
+    action_url: str,
+    prompt_text: str,
+    language: str = "en-US",
+    speech_timeout: str = "auto",
+    finish_on_key: str = "#",
+    end_call: bool = False,
+) -> str:
+    """
+    Generate Free-Trial-compatible TwiML using `<Gather input="speech dtmf">` (no paid
+    ConversationRelay upgrade required). Always includes XML escaping and clean termination.
+    """
+    if end_call:
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            "<Response>\n"
+            f"  <Say>{xml_escape(prompt_text)}</Say>\n"
+            "  <Hangup />\n"
+            "</Response>"
+        )
+    gather_attrs = " ".join(
+        [
+            'input="speech dtmf"',
+            f"action={xml_quoteattr(action_url)}",
+            'method="POST"',
+            f"language={xml_quoteattr(language)}",
+            f"speechTimeout={xml_quoteattr(speech_timeout)}",
+            f"finishOnKey={xml_quoteattr(finish_on_key)}",
+        ]
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        "<Response>\n"
+        f"  <Gather {gather_attrs}>\n"
+        f"    <Say>{xml_escape(prompt_text)}</Say>\n"
+        "  </Gather>\n"
+        "  <Say>No test input received. Ending fictional simulation call. Goodbye.</Say>\n"
+        "  <Hangup />\n"
+        "</Response>"
+    )
 
 
 def generate_twiml_response(
     ws_url: str,
     welcome_greeting: str = (
-        "Hello, you have reached RelayCare VoiceGuard clinical triage. "
-        "You can interrupt me anytime. How can I help you today?"
+        "Hello, you have reached the RelayCare VoiceGuard fictional training simulation. "
+        "This is not real medical advice. You can interrupt me anytime. How can I help with your test scenario today?"
     ),
     action_url: Optional[str] = None,
     dtmf_detection: bool = True,
@@ -651,8 +754,9 @@ class ConversationRelayAgent:
         self.state.status = "ACTIVE"
 
         greeting = (
-            "RelayCare VoiceGuard connected. All personal identifiers are redacted automatically. "
-            "Briefly tell me your symptoms, or press 1 for a live nurse."
+            "RelayCare VoiceGuard fictional training simulation connected. Not real medical advice. "
+            "All personal identifiers are redacted automatically. "
+            "Briefly state your test scenario symptom, or press 1 for simulated nurse handoff."
         )
         self.state.history.append({"role": "assistant", "content": greeting})
         return self._emit_text_frames(greeting, interruptible=True)
@@ -941,6 +1045,9 @@ class ConversationRelayAgent:
 
     def export_session_report(self) -> Dict[str, Any]:
         return {
+            "simulation_only": True,
+            "real_patient_data_collected": False,
+            "disclaimer": SIMULATION_DISCLAIMER,
             "call_sid": self.state.call_sid,
             "status": self.state.status,
             "caller_redacted": self.state.caller_redacted,
@@ -956,29 +1063,153 @@ class ConversationRelayAgent:
         }
 
 
+def handle_gather_turn(
+    agent: ConversationRelayAgent,
+    speech_result: str = "",
+    digits: str = "",
+    action_url: str = "/twilio/gather",
+) -> str:
+    """
+    Free-Trial-compatible Twilio `<Gather input="speech dtmf">` webhook turn processor.
+    Reuses the exact PII redactor, clinical tool executor, and session state machine without
+    requiring a paid ConversationRelay upgrade.
+    """
+    clean_digits = (digits or "").strip()
+    clean_speech = (speech_result or "").strip()
+
+    if clean_digits:
+        frames = agent.handle_event({"type": "dtmf", "digit": clean_digits[0]})
+    elif clean_speech:
+        frames = agent.handle_event({"type": "prompt", "voicePrompt": clean_speech, "last": True})
+    else:
+        return generate_gather_twiml_response(
+            action_url=action_url,
+            prompt_text=(
+                "RelayCare VoiceGuard fictional training simulation. Not real medical advice. "
+                "Please speak a fictional test symptom, or press 1 for simulated nurse escalation, or 2 for callback."
+            ),
+            language=agent.state.language,
+            end_call=False,
+        )
+
+    reply_text = " ".join(f["token"].strip() for f in frames if f.get("type") == "text").strip()
+    if not reply_text:
+        reply_text = "Fictional training turn completed. Please state another test symptom or press 1."
+    should_end = any(f.get("type") == "end" for f in frames) or agent.state.status in ("ESCALATED", "ENDED")
+    return generate_gather_twiml_response(
+        action_url=action_url,
+        prompt_text=reply_text,
+        language=agent.state.language,
+        end_call=should_end,
+    )
+
+
 # ---------------------------------------------------------------------------
-# 8. Optional Live Async Server (aiohttp HTTP TwiML + WebSocket ConversationRelay)
+# 8. Optional Live Async Server (aiohttp HTTP TwiML + Gather + WebSocket ConversationRelay)
 # ---------------------------------------------------------------------------
 
 
-async def run_live_server(host: str = "0.0.0.0", port: int = 8080, public_ws_url: Optional[str] = None) -> None:
-    """Starts a live Twilio ConversationRelay WebSocket + TwiML HTTP server using aiohttp."""
+async def run_live_server(
+    host: str = "0.0.0.0",
+    port: int = 8080,
+    public_ws_url: Optional[str] = None,
+    transport: Optional[str] = None,
+) -> None:
+    """
+    Starts a live Twilio TwiML + WebSocket server using aiohttp.
+    Supports both:
+      - `gather` mode (Twilio Free Trial compatible `<Gather input="speech dtmf">`)
+      - `conversation_relay` mode (requires Twilio hackathon credits / upgraded account)
+    Enforces `X-Twilio-Signature` validation when `TWILIO_AUTH_TOKEN` is set and
+    controlled test-caller filtering when `ALLOWED_TEST_CALLERS` is set.
+    """
     try:
         from aiohttp import web
     except ImportError as exc:
         raise RuntimeError("Install aiohttp (`pip install aiohttp`) to run the live WebSocket server.") from exc
 
+    mode = (transport or os.getenv("VOICE_TRANSPORT_MODE") or ("gather" if os.getenv("TWILIO_FREE_TRIAL") == "1" else "conversation_relay")).strip().lower()
+    twilio_auth_token = os.getenv("TWILIO_AUTH_TOKEN", "").strip()
+    allowed_callers_csv = os.getenv("ALLOWED_TEST_CALLERS", "").strip()
+    gather_sessions: Dict[str, ConversationRelayAgent] = {}
+
+    async def _verify_webhook_request(request: web.Request) -> Tuple[Optional[web.Response], Dict[str, str]]:
+        params: Dict[str, str] = {}
+        if request.method == "POST":
+            form_data = await request.post()
+            params = {str(k): str(v) for k, v in form_data.items()}
+        if twilio_auth_token:
+            proto = request.headers.get("X-Forwarded-Proto", request.scheme)
+            full_url = f"{proto}://{request.host}{request.rel_url}"
+            sig = request.headers.get("X-Twilio-Signature", "")
+            if not validate_twilio_signature(full_url, params, twilio_auth_token, sig):
+                return web.Response(status=403, text="Forbidden: invalid X-Twilio-Signature"), params
+        caller = params.get("From", "") or request.query.get("From", "")
+        if allowed_callers_csv and not is_caller_allowed(caller, allowed_callers_csv, default_allow_when_empty=False):
+            return web.Response(text=generate_refusal_twiml(), content_type="application/xml"), params
+        return None, params
+
     async def twiml_handler(request: web.Request) -> web.Response:
+        guard_resp, params = await _verify_webhook_request(request)
+        if guard_resp is not None:
+            return guard_resp
+        proto = request.headers.get("X-Forwarded-Proto", "https")
+        if mode == "gather":
+            call_sid = params.get("CallSid") or f"CA_GATHER_{int(time.time())}"
+            agent = gather_sessions.setdefault(call_sid, ConversationRelayAgent(llm_adapter=OpenAICompatibleAdapter()))
+            if agent.state.status == "IDLE":
+                agent.handle_event({"type": "setup", "callSid": call_sid, "from": params.get("From", "")})
+            xml_body = generate_gather_twiml_response(
+                action_url=f"{proto}://{request.host}/twilio/gather",
+                prompt_text=(
+                    "Welcome to RelayCare VoiceGuard fictional training simulation. Not real medical advice. "
+                    "Speak a fictional symptom, or press 1 for simulated nurse handoff, or press 2 for a callback."
+                ),
+                language=agent.state.language,
+                end_call=False,
+            )
+            return web.Response(text=xml_body, content_type="application/xml")
+
         ws_target = public_ws_url or f"wss://{request.host}/ws/conversation-relay"
         xml_body = generate_twiml_response(
             ws_url=ws_target,
-            action_url=f"https://{request.host}/twilio/handoff-action",
-            custom_params={"clinicId": "relaycare-live", "hipaaRedaction": "strict"},
+            action_url=f"{proto}://{request.host}/twilio/handoff-action",
+            custom_params={"clinicId": "relaycare-fictional-sandbox", "simulationOnly": "true"},
         )
         return web.Response(text=xml_body, content_type="application/xml")
 
+    async def gather_handler(request: web.Request) -> web.Response:
+        guard_resp, params = await _verify_webhook_request(request)
+        if guard_resp is not None:
+            return guard_resp
+        proto = request.headers.get("X-Forwarded-Proto", "https")
+        call_sid = params.get("CallSid") or "CA_GATHER_DEFAULT"
+        agent = gather_sessions.setdefault(call_sid, ConversationRelayAgent(llm_adapter=OpenAICompatibleAdapter()))
+        if agent.state.status == "IDLE":
+            agent.handle_event({"type": "setup", "callSid": call_sid, "from": params.get("From", "")})
+        xml_body = handle_gather_turn(
+            agent=agent,
+            speech_result=params.get("SpeechResult", ""),
+            digits=params.get("Digits", ""),
+            action_url=f"{proto}://{request.host}/twilio/gather",
+        )
+        if agent.state.status in ("ESCALATED", "ENDED"):
+            gather_sessions.pop(call_sid, None)
+        return web.Response(text=xml_body, content_type="application/xml")
+
     async def health_handler(_request: web.Request) -> web.Response:
-        return web.json_response({"status": "ok", "service": "RelayCare VoiceGuard", "protocol": "Twilio ConversationRelay"})
+        return web.json_response(
+            {
+                "status": "ok",
+                "service": "RelayCare VoiceGuard",
+                "simulation_only": True,
+                "real_patient_data_collected": False,
+                "transport_mode": mode,
+                "signature_verification_enabled": bool(twilio_auth_token),
+                "caller_allowlist_enabled": bool(allowed_callers_csv),
+                "protocols": ["Twilio ConversationRelay", "Twilio Gather Speech/DTMF (Free-Trial Compatible)"],
+            }
+        )
 
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
         ws = web.WebSocketResponse()
@@ -994,13 +1225,18 @@ async def run_live_server(host: str = "0.0.0.0", port: int = 8080, public_ws_url
     app.router.add_get("/health", health_handler)
     app.router.add_post("/twilio/voice", twiml_handler)
     app.router.add_get("/twilio/voice", twiml_handler)
+    app.router.add_post("/twilio/gather", gather_handler)
     app.router.add_get("/ws/conversation-relay", ws_handler)
 
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, host, port)
     await site.start()
-    print(f"[RelayCare VoiceGuard] Listening on http://{host}:{port} (TwiML: /twilio/voice, WS: /ws/conversation-relay)")
+    print(
+        f"[RelayCare VoiceGuard] Listening on http://{host}:{port} "
+        f"(mode={mode}, sig_verify={bool(twilio_auth_token)}, allowlist={bool(allowed_callers_csv)}, "
+        "routes=/twilio/voice, /twilio/gather, /ws/conversation-relay)"
+    )
     await asyncio.Event().wait()
 
 
@@ -1046,12 +1282,26 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--ws-url", default=None, help="Override public wss:// URL in generated TwiML")
+    parser.add_argument(
+        "--transport",
+        choices=["conversation_relay", "gather"],
+        default=None,
+        help="Voice transport mode: 'gather' (Twilio Free Trial compatible) or 'conversation_relay' (requires credits/upgraded account)",
+    )
     args = parser.parse_args()
 
     if args.twiml_check:
-        print(generate_twiml_response(args.ws_url or "wss://demo.ngrok-free.app/ws/conversation-relay"))
+        if args.transport == "gather":
+            print(
+                generate_gather_twiml_response(
+                    action_url="https://demo.trycloudflare.com/twilio/gather",
+                    prompt_text="Welcome to RelayCare VoiceGuard fictional training simulation. Not real medical advice.",
+                )
+            )
+        else:
+            print(generate_twiml_response(args.ws_url or "wss://demo.ngrok-free.app/ws/conversation-relay"))
     elif args.serve:
-        asyncio.run(run_live_server(host=args.host, port=args.port, public_ws_url=args.ws_url))
+        asyncio.run(run_live_server(host=args.host, port=args.port, public_ws_url=args.ws_url, transport=args.transport))
     else:
         run_cli_demo()
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Comprehensive 18-case unit test suite for RelayCare VoiceGuard (Twilio ConversationRelay)."""
+"""Comprehensive 24-case unit test suite for RelayCare VoiceGuard (Twilio ConversationRelay + Free-Trial Gather + X-Twilio-Signature)."""
 from __future__ import annotations
 
 import json
@@ -18,8 +18,14 @@ from server.relay_agent import (
     LatencyBudgetTracker,
     OpenAICompatibleAdapter,
     PIIRedactor,
+    compute_twilio_signature,
+    generate_gather_twiml_response,
+    generate_refusal_twiml,
     generate_twiml_response,
+    handle_gather_turn,
+    is_caller_allowed,
     stream_sentence_chunks,
+    validate_twilio_signature,
 )
 
 
@@ -298,6 +304,92 @@ class TestRelayCareVoiceGuard(unittest.TestCase):
         tools = ClinicalToolExecutor()
         with self.assertRaises(ValueError):
             tools.execute("delete_patient_database", {})
+
+    def test_19_twilio_signature_official_vector_and_tamper_rejection(self) -> None:
+        # Official Twilio RequestValidator reference test vector (docs.twilio.com/security, 867-5309)
+        url = "https://mycompany.com/myapp.php?foo=1&bar=2"
+        params = {
+            "CallSid": "CA1234567890ABCDE",
+            "Caller": "+14158675309",
+            "Digits": "1234",
+            "From": "+14158675309",
+            "To": "+18005551212",
+        }
+        token = "12345"
+        expected_sig = "RSOYDt4T1cUTdK1PDd93/VVr8B8="
+        self.assertEqual(compute_twilio_signature(url, params, token), expected_sig)
+        self.assertTrue(validate_twilio_signature(url, params, token, expected_sig))
+        # Reject tampered param, wrong token, or empty header
+        tampered = {**params, "Digits": "9999"}
+        self.assertFalse(validate_twilio_signature(url, tampered, token, expected_sig))
+        self.assertFalse(validate_twilio_signature(url, params, "wrong-token", expected_sig))
+        self.assertFalse(validate_twilio_signature(url, params, token, ""))
+
+    def test_20_free_trial_gather_twiml_generation_and_xml_validity(self) -> None:
+        xml_str = generate_gather_twiml_response(
+            action_url="https://sandbox.example.com/twilio/gather?mode=demo&v=1",
+            prompt_text='Fictional simulation: say "cough" or press 1 <demo>.',
+            language="en-US",
+            end_call=False,
+        )
+        root = ET.fromstring(xml_str)
+        self.assertEqual(root.tag, "Response")
+        gather = root.find("Gather")
+        self.assertIsNotNone(gather)
+        self.assertEqual(gather.attrib["input"], "speech dtmf")
+        self.assertEqual(gather.attrib["action"], "https://sandbox.example.com/twilio/gather?mode=demo&v=1")
+        self.assertIsNotNone(gather.find("Say"))
+
+    def test_21_free_trial_gather_multi_turn_speech_and_dtmf_flow(self) -> None:
+        agent = ConversationRelayAgent()
+        agent.handle_event({"type": "setup", "callSid": "CA_GATHER_1"})
+        # Turn 1: routine cough with PII -> stays in <Gather> and leaks zero PII
+        twiml_1 = handle_gather_turn(
+            agent,
+            speech_result="My SSN is 123-45-6789 and I have a mild cough.",
+            action_url="https://sandbox.example.com/twilio/gather",
+        )
+        root_1 = ET.fromstring(twiml_1)
+        self.assertIsNotNone(root_1.find("Gather"))
+        self.assertNotIn("123-45-6789", twiml_1)
+        self.assertEqual(agent.state.latest_esi_level, 4)
+
+        # Turn 2: fictional red-flag escalation -> emits <Say> + <Hangup/> (no further Gather)
+        twiml_2 = handle_gather_turn(
+            agent,
+            speech_result="Wait, now I have crushing chest pain.",
+            action_url="https://sandbox.example.com/twilio/gather",
+        )
+        root_2 = ET.fromstring(twiml_2)
+        self.assertIsNone(root_2.find("Gather"))
+        self.assertIsNotNone(root_2.find("Hangup"))
+        self.assertEqual(agent.state.status, "ESCALATED")
+
+    def test_22_controlled_caller_allowlist_and_refusal_twiml(self) -> None:
+        allow_csv = "+14155550100, +86 158-3753-2983"
+        self.assertTrue(is_caller_allowed("+1 (415) 555-0100", allow_csv))
+        self.assertTrue(is_caller_allowed("+8615837532983", allow_csv))
+        self.assertFalse(is_caller_allowed("+12125559999", allow_csv))
+        self.assertFalse(is_caller_allowed("+14155550100", "", default_allow_when_empty=False))
+        refusal_root = ET.fromstring(generate_refusal_twiml())
+        self.assertIsNotNone(refusal_root.find("Hangup"))
+
+    def test_23_fictional_simulation_guardrails_in_report_and_handoff(self) -> None:
+        agent = ConversationRelayAgent()
+        agent.handle_event({"type": "setup", "callSid": "CA_SIM"})
+        agent.handle_event({"type": "prompt", "voicePrompt": "Crushing chest pain test scenario."})
+        report = agent.export_session_report()
+        self.assertTrue(report["simulation_only"])
+        self.assertFalse(report["real_patient_data_collected"])
+        self.assertTrue(report["handoff_data"]["fictionalSimulation"])
+        self.assertIn("not real medical advice", agent.state.history[0]["content"].lower())
+
+    def test_24_twiml_templates_include_free_trial_gather_fallback(self) -> None:
+        tpl_path = REPO_ROOT / "server" / "twiml_templates.xml"
+        root = ET.parse(tpl_path).getroot()
+        gathers = root.findall(".//Gather")
+        self.assertGreaterEqual(len(gathers), 1)
+        self.assertEqual(gathers[0].attrib.get("input"), "speech dtmf")
 
 
 if __name__ == "__main__":
