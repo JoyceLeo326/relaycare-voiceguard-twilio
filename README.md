@@ -1,6 +1,6 @@
 # RelayCare VoiceGuard
 
-> **⚠️ Hackathon Prototype — Fictional Training Simulation Only**: Use fictional test scenarios only. No calls are routed to any real nurse, clinician, or emergency service; zero real patient data (PHI) is collected or stored; **not for real medical care or public medical triage**.
+> **⚠️ Research Prototype — Fictional Training Simulation Only**: Use fictional test scenarios only. No calls are routed to any real nurse, clinician, or emergency service; zero real patient data (PHI) is collected or stored; **not for real medical care or public medical triage**.
 
 > **Sub-400ms Barge-In, Twilio Signature-Verified & Dual-Transport Voice AI Prototype (ConversationRelay + Free-Trial `<Gather>` Fallback)**
 
@@ -8,14 +8,14 @@
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](server/relay_agent.py)
 [![Tests: 24/24 PASS](https://img.shields.io/badge/Tests-24%2F24%20PASS-brightgreen.svg)](tests/test_relay_agent.py)
 
-**Builder**: Jiarui Liu (`jrleo326@gmail.com`) · Kunming University of Science and Technology (B.Eng. Computer Science & Technology, Junior)
+**Builder**: Jiarui Liu (`jrleo326@gmail.com`) · Research Assistant, Peking University
 
 ---
 
 ## Architecture & Twilio Compliance Highlights
 
 1. **Dual Twilio Voice Transports (`server/relay_agent.py`)**:
-   - **Path A — `<Connect><ConversationRelay>` (Hackathon Credits / Paid Twilio Account)**: Full bidirectional WebSocket state machine (`setup`, `prompt`, `interrupt`, `dtmf`, `error`, `end`) emitting sentence-chunked `text` tokens, bilingual `language` switches, and `end` frames with structured `handoffData`.
+   - **Path A — `<Connect><ConversationRelay>` (Upgraded Twilio Account)**: Full bidirectional WebSocket state machine (`setup`, `prompt`, `interrupt`, `dtmf`, `error`, `end`) emitting sentence-chunked `text` tokens, bilingual `language` switches, and `end` frames with structured `handoffData`.
    - **Path B — `<Gather input="speech dtmf">` (Twilio Free Trial Compatible, `--transport gather`)**: Because **Twilio Free Trial accounts do not support `ConversationRelay`**, RelayCare VoiceGuard includes a first-class multi-turn `/twilio/gather` TwiML route sharing the exact same PII redactor and deterministic triage state machine—no paid account upgrade required!
 2. **Official `X-Twilio-Signature` HMAC-SHA1 Verification & Controlled Test-Caller Allowlist**:
    - Validates every Twilio POST webhook with constant-time HMAC-SHA1 (`TWILIO_AUTH_TOKEN`, verified against Twilio's official documentation test vector).
@@ -81,7 +81,7 @@ Open `demo/voice_console.html` directly in Chrome / Edge / Firefox to test synth
      export ALLOWED_TEST_CALLERS="+1YOUR_VERIFIED_TEST_NUMBER"
      python server/relay_agent.py --serve --transport gather --host 0.0.0.0 --port 8080
      ```
-   - **Option B (`ConversationRelay` — after requesting official Twilio Hackathon promo credits from organizers)**:
+   - **Option B (`ConversationRelay` — when using an upgraded Twilio account with ConversationRelay enabled)**:
      ```bash
      export TWILIO_AUTH_TOKEN="<YOUR_TWILIO_AUTH_TOKEN>"
      export ALLOWED_TEST_CALLERS="+1YOUR_VERIFIED_TEST_NUMBER"

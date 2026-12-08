@@ -1119,7 +1119,7 @@ async def run_live_server(
     Starts a live Twilio TwiML + WebSocket server using aiohttp.
     Supports both:
       - `gather` mode (Twilio Free Trial compatible `<Gather input="speech dtmf">`)
-      - `conversation_relay` mode (requires Twilio hackathon credits / upgraded account)
+      - `conversation_relay` mode (requires an upgraded Twilio account)
     Enforces `X-Twilio-Signature` validation when `TWILIO_AUTH_TOKEN` is set and
     controlled test-caller filtering when `ALLOWED_TEST_CALLERS` is set.
     """
